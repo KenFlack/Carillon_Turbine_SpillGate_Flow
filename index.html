@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Carillon Dam Data Extractor V4.4</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen-Sans, Ubuntu, Cantarell, "Helvetica Neue", sans-serif;
+            margin: 20px; line-height: 1.6; background-color: #f8f9fa; color: #212529;
+        }
+        h1, h2 { color: #0056b3; border-bottom: 2px solid #dee2e6; padding-bottom: 5px; }
+        #instructions {
+            margin-bottom: 25px; padding: 15px; background-color: #e9ecef;
+            border: 1px solid #ced4da; border-radius: 5px;
+        }
+        #instructions ol { margin-bottom: 0; padding-left: 20px; }
+        label { font-weight: bold; margin-right: 10px; }
+        input[type="file"], button {
+            border: 1px solid #ced4da; padding: 5px 10px; border-radius: 3px;
+            margin-right: 10px; cursor: pointer; background-color: #fff;
+        }
+        button:hover { background-color: #f1f3f5; }
+        #outputTableContainer { max-height: 60vh; overflow-y: auto; margin-top: 15px; border: 1px solid #dee2e6; }
+        table { border-collapse: collapse; width: 100%; background-color: #ffffff; table-layout: fixed; }
+        th, td {
+            border: 1px solid #dee2e6; padding: 8px; text-align: left;
+            vertical-align: top; word-wrap: break-word; font-size: 0.9em;
+        }
+        thead th { background-color: #f1f3f5; font-weight: bold; position: sticky; top: 0; z-index: 1; }
+        tr:nth-child(even) { background-color: #f8f9fa; }
+        #downloadStatus { padding: 10px; border: 1px solid #ddd; margin-bottom: 15px; min-height: 40px;}
+        #error, .error {
+            color: #dc3545; background-color: #f8d7da; border: 1px solid #f5c6cb;
+            padding: 10px; margin-top: 15px; border-radius: 5px; display: none;
+        }
+        #status, .success { color: #0056b3; margin-top: 15px; font-style: italic; }
+        .success { color: green; font-style: normal; }
+        .info { color: blue; font-style: normal;}
+        .french { color: blue; }
+        .english { color: green; }
+        .separator { color: red; font-weight: bold; padding: 0 3px; }
+        hr { margin: 20px 0; }
+    </style>
+</head>
+<body>
+
+    <h1>Carillon Dam Data Extractor V4.4</h1>
+
+    <div id="downloadStatus">
+        <button id="startDownloadBtn">1. Download Hydro Data JSON</button>
+        <span class="info" style="margin-left:10px;">(Select your "Turbine Flow" folder)</span>
+    </div>
+
+    <div id="instructions">
+        <p><strong>Instructions:</strong></p>
+         <ol>
+            <li>Use <strong>"Download Hydro Data JSON"</strong> to fetch data and manually select the storage directory. [cite: 2024-11-28]</li>
+            <li>Click "Select File" and choose the JSON file you just saved.</li>
+            <li>Click <strong>"Save Processed Data (CSV)"</strong> to export the results via Save As dialog.</li>
+        </ol>
+    </div>
+
+    <hr>
+
+    <div>
+        <label for="fileInput">2. Select Hydro Data JSON File:</label>
+        <input type="file" id="fileInput" accept=".json">
+        <button id="saveButton">3. Save Processed Data (CSV)</button>
+    </div>
+
+    <div id="status"></div>
+    <div id="error"></div>
+
+    <h2>Pivoted Carillon Data</h2>
+    <div id="outputTableContainer">
+         <div id="outputPlaceholder" style="padding: 10px; color: #6c757d;">Select a file to view data.</div>
+    </div>
+
+    <script>
+        /* REVISION HEADER
+           Project: Carillon Dam Data Extractor
+           Version: 4.4
+           Changes:
+           - RESTORED ORIGINAL V3.9 SORTING LOGIC PER USER PROTOCOL.
+           - Maintained 'showSaveFilePicker' for initial JSON and CSV exports.
+           - Preserved V3.9 date formatting functions and header standards.
+        */
+
+        const hydroDataUrl = 'https://www.hydroquebec.com/data/documents-donnees/donnees-ouvertes/json/Donnees_VUE_CENTRALES_ET_OUVRAGES.json';
+        const dataTypesOfInterest = {
+            'Débit turbiné - Carillon': 'Turbined Flow - Carillon',
+            'Débit déversé - Carillon': 'Spilled Flow - Carillon',
+            'Débit total': 'Total Flow',
+            'Apport filtré': 'Filtered Inflow'
+        };
+        const frenchTypesOrder = [
+             'Débit turbiné - Carillon',
+             'Débit déversé - Carillon',
+             'Débit total',
+             'Apport filtré'
+        ];
+
+        const downloadStatusDiv = document.getElementById('downloadStatus');
+        const startDownloadBtn = document.getElementById('startDownloadBtn');
+        const fileInput = document.getElementById('fileInput');
+        const outputTableContainer = document.getElementById('outputTableContainer');
+        const outputPlaceholder = document.getElementById('outputPlaceholder');
+        const errorDiv = document.getElementById('error');
+        const statusDiv = document.getElementById('status');
+        const saveButton = document.getElementById('saveButton');
+
+        let processedDataForCsv = [];
+
+        function getDateStringYYYYMMDD_EST() {
+             const now = new Date();
+             const options = { timeZone: 'America/Toronto', year: 'numeric', month: '2-digit', day: '2-digit' };
+             const parts = new Intl.DateTimeFormat('en-CA', options).formatToParts(now);
+             const d = {}; parts.forEach(p => d[p.type] = p.value);
+             return `${d.year}${d.month}${d.day}`;
+        }
+
+        function getDateStringYYMMDD() {
+             const now = new Date();
+             const options = { timeZone: 'America/Toronto', year: 'numeric', month: '2-digit', day: '2-digit' };
+             const parts = new Intl.DateTimeFormat('en-CA', options).formatToParts(now);
+             const d = {}; parts.forEach(p => d[p.type] = p.value);
+             return `${d.year.slice(-2)}${d.month}${d.day}`;
+        }
+
+        async function triggerManualSave() {
+            const suggestedName = getDateStringYYYYMMDD_EST() + '_TURBINE FLOW.json';
+            downloadStatusDiv.innerHTML = `<span class="info">Fetching data...</span>`;
+            try {
+                const response = await fetch(hydroDataUrl);
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                const blob = await response.blob();
+                const handle = await window.showSaveFilePicker({
+                    suggestedName: suggestedName,
+                    types: [{ description: 'JSON File', accept: { 'application/json': ['.json'] } }]
+                });
+                const writable = await handle.createWritable();
+                await writable.write(blob);
+                await writable.close();
+                downloadStatusDiv.innerHTML = `<span class="success">JSON Saved: ${handle.name}</span>`;
+            } catch (err) {
+                if (err.name !== 'AbortError') downloadStatusDiv.innerHTML = `<span class="error">${err.message}</span>`;
+            }
+        }
+
+        function formatDateTimeEST(dateTimeInput) {
+            const originalInput = dateTimeInput;
+            let correctedInput = originalInput;
+            if (typeof originalInput !== 'string') return originalInput + " (Invalid Type)";
+            const slashDateRegex = /^(\d{4})\/(\d{2})\/(\d{2})T/;
+            if (slashDateRegex.test(originalInput)) {
+                 correctedInput = originalInput.replace(/\//g, '-');
+            }
+            try {
+                const dateObj = new Date(correctedInput);
+                if (isNaN(dateObj.getTime())) return originalInput + " (Parse Failed)";
+                 const options = { timeZone: 'America/Toronto', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+                 const formatter = new Intl.DateTimeFormat('sv', options);
+                 const parts = formatter.formatToParts(dateObj);
+                 const dateParts = {};
+                 parts.forEach(({ type, value }) => { if(type !== 'literal') dateParts[type] = value; });
+                 const { year, month, day, hour, minute } = dateParts;
+                 return `${year}/${month.padStart(2, '0')}/${day.padStart(2, '0')}T${hour.padStart(2, '0')}:${minute.padStart(2, '0')}`;
+            } catch (e) { return originalInput + " (Error)"; }
+        }
+
+        function getTranslatedText(text) {
+             const eng = dataTypesOfInterest[text];
+             return eng ? `<span class="french">${text}</span><span class="separator">/</span><span class="english">${eng}</span>` : text;
+        }
+
+        function processAndDisplayFile(fileContent) {
+            outputTableContainer.innerHTML = ''; errorDiv.style.display = 'none'; statusDiv.textContent = ''; processedDataForCsv = []; outputPlaceholder.style.display = 'none';
+            let jsonData;
+            try { jsonData = JSON.parse(fileContent); } catch (e) { showError("Invalid JSON format."); return; }
+            const carillonSite = jsonData.Site?.find(s => s.nom?.toLowerCase().includes("carillon"));
+            if (!carillonSite) { showError("Carillon site not found."); return; }
+
+            const groupedData = {};
+            (carillonSite.Composition || []).forEach(comp => {
+                if (dataTypesOfInterest[comp.type_point_donnee]) {
+                    Object.entries(comp.Donnees || {}).forEach(([ts, val]) => {
+                        if (val !== null) {
+                            if (!groupedData[ts]) groupedData[ts] = { dateTime: ts };
+                            groupedData[ts][comp.type_point_donnee] = val;
+                        }
+                    });
+                }
+            });
+
+            // *** RESTORED ORIGINAL V3.9 SORT LOGIC ***
+            const tableData = Object.values(groupedData).sort((a, b) => {
+                let dateA_ms = NaN, dateB_ms = NaN;
+                try { dateA_ms = new Date(a.dateTime).getTime(); } catch(e){}
+                try { dateB_ms = new Date(b.dateTime).getTime(); } catch(e){}
+                if (!isNaN(dateA_ms) && !isNaN(dateB_ms)) { return dateA_ms - dateB_ms; }
+                else if (!isNaN(dateA_ms)) { return -1; } else if (!isNaN(dateB_ms)) { return 1; }
+                else { return a.dateTime.localeCompare(b.dateTime); }
+            });
+
+            if (tableData.length === 0) { showError("No relevant data points extracted."); return; }
+            processedDataForCsv = tableData;
+            statusDiv.textContent = `Successfully pivoted ${tableData.length} time points for Carillon.`;
+            displayPivotedTable(tableData);
+        }
+
+        function displayPivotedTable(data) {
+             let html = `<table><thead><tr><th>Date/Time (EST)</th>`;
+             frenchTypesOrder.forEach(t => html += `<th>${getTranslatedText(t)}</th>`);
+             html += `</tr></thead><tbody>`;
+             data.forEach(item => {
+                 html += `<tr><td>${formatDateTimeEST(item.dateTime)}</td>`;
+                 frenchTypesOrder.forEach(t => html += `<td>${item[t] ?? 'N/A'}</td>`);
+                 html += `</tr>`;
+             });
+             outputTableContainer.innerHTML = html + `</tbody></table>`;
+        }
+
+        async function saveDataAsCsv() {
+            if (processedDataForCsv.length === 0) { alert("Please process a JSON file first."); return; }
+            const suggestedName = `${getDateStringYYMMDD()}_Carillon_Output.csv`;
+            const headers = ["DateTime_EST", ...frenchTypesOrder.map(ft => dataTypesOfInterest[ft])];
+            let csvContent = "\uFEFF" + headers.join(',') + '\n';
+            processedDataForCsv.forEach(item => {
+                const row = [formatDateTimeEST(item.dateTime), ...frenchTypesOrder.map(ft => item[ft] ?? '')];
+                csvContent += row.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',') + '\n';
+            });
+            try {
+                const handle = await window.showSaveFilePicker({
+                    suggestedName: suggestedName,
+                    types: [{ description: 'CSV File', accept: { 'text/csv': ['.csv'] } }]
+                });
+                const writable = await handle.createWritable();
+                await writable.write(csvContent);
+                await writable.close();
+                statusDiv.innerHTML = `<span class="success">CSV Saved: ${handle.name}</span>`;
+            } catch (err) {
+                if (err.name !== 'AbortError') showError("Save Error: " + err.message);
+            }
+        }
+
+        function showError(msg) {
+            errorDiv.innerHTML = msg; errorDiv.style.display = 'block';
+        }
+
+        function escapeHtml(unsafe) {
+            return String(unsafe).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+        }
+
+        startDownloadBtn.addEventListener('click', triggerManualSave);
+        saveButton.addEventListener('click', saveDataAsCsv);
+        fileInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = (res) => processAndDisplayFile(res.target.result);
+                reader.readAsText(file);
+            }
+        });
+    </script>
+</body>
+</html>
